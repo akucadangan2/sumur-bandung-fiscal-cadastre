@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voxel for Fiscal Cadastre — Sumur Bandung</title>
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.js"></script>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.6.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#FAF7F0; --paper-dim:#F1ECE0; --ink:#1E2A24; --ink-soft:#4B5A52; --line:#D8D0BC;
+    --accent:#8A4B2E; --accent-soft:#C98A5E; --good:#3D6B4F; --good-soft:#DDEAE0;
+    --warn:#9A5B1E; --risk:#7A2E2E; --risk-soft:#F2DEDA; --gold:#B8862E;
+    --mono:'IBM Plex Mono', monospace; --serif:'Source Serif 4', Georgia, serif; --sans:'Inter', system-ui, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{ margin:0; background:var(--paper); color:var(--ink); font-family:var(--sans); line-height:1.5; -webkit-font-smoothing:antialiased; }
+  .wrap{max-width:1360px; margin:0 auto; padding:0 32px;}
+
+  header.masthead{
+    border-bottom:3px solid var(--ink); padding:24px 0 16px;
+    background: repeating-linear-gradient(0deg, transparent 0 23px, rgba(30,42,36,0.025) 23px 24px);
+  }
+  .eyebrow{ font-family:var(--mono); font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0 0 6px; }
+  h1.title{ font-family:var(--serif); font-weight:700; font-size:32px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .subtitle{ color:var(--ink-soft); font-size:14px; max-width:760px; }
+  .meta-row{ display:flex; gap:24px; margin-top:14px; flex-wrap:wrap; font-family:var(--mono); font-size:11.5px; color:var(--ink-soft); }
+  .meta-row b{color:var(--ink); font-weight:600;}
+  .meta-row .live-dot{ width:7px; height:7px; border-radius:50%; display:inline-block; margin-right:6px; background:#9A9A8A; }
+  .meta-row .live-dot.ok{ background:#3D6B4F; }
+  .meta-row .live-dot.bad{ background:var(--risk); }
+
+  section{ padding:28px 0; border-bottom:1px solid var(--line); }
+  section:last-child{border-bottom:none;}
+  .sec-head{ display:flex; align-items:baseline; gap:14px; margin-bottom:16px; }
+  .sec-num{ font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:600; }
+  h2.sec-title{ font-family:var(--serif); font-size:21px; font-weight:700; margin:0; }
+  .sec-note{ color:var(--ink-soft); font-size:13px; margin:-4px 0 16px; max-width:760px; }
+
+  /* ===== Main layout: map | side panel ===== */
+  .main-layout{ display:grid; grid-template-columns:1fr 420px; gap:20px; align-items:start; }
+  @media (max-width:1100px){ .main-layout{grid-template-columns:1fr;} }
+
+  .map-wrap{ border:1px solid var(--ink); position:relative; background:#EFE9DA; height:640px; }
+  #map{ width:100%; height:100%; }
+  .map-loading{
+    position:absolute; inset:0; background:rgba(250,247,240,0.92); z-index:10;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+    font-family:var(--mono); font-size:12px; color:var(--ink-soft);
+  }
+  .spinner{ width:28px; height:28px; border:3px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  .map-hint{
+    position:absolute; bottom:12px; left:12px; background:rgba(250,247,240,0.92); border:1px solid var(--line);
+    padding:7px 12px; font-size:11px; color:var(--ink-soft); font-family:var(--mono);
+  }
+  .map-stats{
+    position:absolute; top:12px; left:12px; background:rgba(30,42,36,0.92); color:var(--paper);
+    padding:9px 14px; font-family:var(--mono); font-size:11px; line-height:1.6;
+  }
+  .line-legend{
+    position:absolute; bottom:12px; right:12px; background:rgba(250,247,240,0.94); border:1px solid var(--line);
+    padding:9px 13px; font-size:10.5px; font-family:var(--mono); color:var(--ink-soft);
+  }
+  .line-legend div{ display:flex; align-items:center; gap:7px; margin-bottom:4px; }
+  .line-legend div:last-child{ margin-bottom:0; }
+  .line-swatch{ width:14px; height:2.5px; flex-shrink:0; }
+
+  .side-panel{ border:1px solid var(--line); background:var(--paper-dim); padding:18px; min-height:640px; }
+  .empty-state{ display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; text-align:center; padding:60px 20px; color:var(--ink-soft); }
+  .empty-state .big{ font-family:var(--serif); font-size:17px; color:var(--ink); margin-bottom:8px; }
+  .empty-state .small{ font-size:12.5px; line-height:1.6; }
+
+  .bld-head{ display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid var(--ink); padding-bottom:10px; margin-bottom:14px; }
+  .bld-head .bid{ font-family:var(--serif); font-weight:700; font-size:18px; }
+  .bld-head .coord{ font-family:var(--mono); font-size:10px; color:var(--ink-soft); text-align:right; }
+  .bld-sub{ font-family:var(--mono); font-size:11px; color:var(--accent); margin-bottom:14px; text-transform:uppercase; letter-spacing:.05em;}
+
+  table.attr-table{ width:100%; border-collapse:collapse; margin-bottom:14px; }
+  .attr-table tr{ border-bottom:1px solid var(--line); }
+  .attr-table tr:last-child{ border-bottom:none; }
+  .attr-table td{ padding:7px 2px; font-size:12.5px; }
+  .attr-table td:first-child{ color:var(--ink-soft); }
+  .attr-table td:last-child{ text-align:right; font-family:var(--mono); font-weight:500; }
+  .attr-table .grp-row td{
+    font-family:var(--mono); font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--accent);
+    padding:8px 2px 4px; font-weight:600; border-bottom:none;
+  }
+  .est-tag{ font-size:9.5px; color:var(--risk); font-style:italic; }
+  .sample-tag{ font-size:9.5px; color:var(--good); font-style:italic; }
+  .dist-swatch{ width:8px; height:8px; border-radius:50%; display:inline-block; margin-right:6px; vertical-align:1px; }
+
+  .formula-block{ background:var(--ink); color:var(--paper); padding:14px 16px; font-family:var(--mono); font-size:12px; margin-bottom:14px;}
+  .formula-block .label{ color:var(--accent-soft); font-size:10px; letter-spacing:.08em; text-transform:uppercase; margin-bottom:6px; display:block;}
+
+  .result-banner{ padding:14px 16px; border:1px solid var(--accent); background:#FBF1EA; margin-bottom:14px; }
+  .result-banner .rb-label{ font-size:10.5px; color:var(--ink-soft); font-family:var(--mono);}
+  .result-banner .rb-value{ font-family:var(--serif); font-weight:700; font-size:22px; color:var(--accent); }
+
+  .voxel-btn{
+    width:100%; padding:11px; background:var(--ink); color:var(--paper); border:none;
+    font-family:var(--mono); font-size:12px; letter-spacing:.05em; text-transform:uppercase; cursor:pointer;
+  }
+  .voxel-btn:hover{ background:var(--accent); }
+  .voxel-btn:disabled{ background:#B8B0A0; cursor:not-allowed; }
+
+  /* ===== voxel modal ===== */
+  .modal-overlay{
+    display:none; position:fixed; inset:0; background:rgba(20,26,22,0.75); z-index:1000;
+    align-items:center; justify-content:center; padding:24px;
+  }
+  .modal-overlay.show{ display:flex; }
+  .modal-box{
+    background:var(--paper); border:1px solid var(--ink); max-width:1100px; width:100%; max-height:90vh;
+    overflow-y:auto; padding:0;
+  }
+  .modal-head{ display:flex; justify-content:space-between; align-items:center; padding:16px 22px; border-bottom:2px solid var(--ink); }
+  .modal-head h3{ font-family:var(--serif); font-size:19px; margin:0; }
+  .modal-close{ background:none; border:1px solid var(--ink); width:28px; height:28px; cursor:pointer; font-family:var(--mono); font-size:14px; }
+  .modal-close:hover{ background:var(--ink); color:var(--paper); }
+  .modal-body{ padding:20px 22px; }
+
+  .voxel-layout{ display:grid; grid-template-columns:280px 1fr; gap:20px; }
+  @media (max-width:850px){ .voxel-layout{grid-template-columns:1fr;} }
+  .ctrl-panel{ border:1px solid var(--line); background:var(--paper-dim); padding:16px; }
+  .ctrl-group{ margin-bottom:16px; }
+  .ctrl-group:last-child{ margin-bottom:0; }
+  .ctrl-label{ font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-soft); margin-bottom:5px; display:block;}
+  .score-row{ display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; font-size:12px;}
+  .score-row .ind{ width:9px; height:9px; border-radius:2px; display:inline-block; margin-right:6px;}
+  input[type=range]{ width:100%; }
+  .homog-note{ font-size:10.5px; color:var(--ink-soft); margin-top:10px; padding-top:10px; border-top:1px dashed var(--line); line-height:1.5;}
+
+  .viewer-wrap{ border:1px solid var(--ink); position:relative; background:#EFE9DA; }
+  #voxel-canvas{ width:100%; height:420px; display:block; }
+  .legend-float{ position:absolute; top:10px; right:10px; background:rgba(250,247,240,0.92); border:1px solid var(--line); padding:8px 12px; font-size:10.5px; font-family:var(--mono); }
+  .legend-float div{ display:flex; align-items:center; gap:6px; margin-bottom:4px; }
+  .legend-float div:last-child{margin-bottom:0;}
+  .legend-dot{ width:10px; height:10px; flex-shrink:0; }
+  .conserv-float{ position:absolute; bottom:10px; left:10px; background:rgba(30,42,36,0.92); color:var(--paper); padding:8px 14px; font-family:var(--mono); font-size:10.5px; }
+  .conserv-float .ok{ color:#9FD9B5; font-weight:600; }
+
+  table.zone-table{ width:100%; border-collapse:collapse; margin-top:14px; font-size:12px; }
+  table.zone-table th{ text-align:left; font-family:var(--mono); font-size:9.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-soft); border-bottom:2px solid var(--ink); padding:6px 10px; font-weight:600; }
+  table.zone-table td{ padding:7px 10px; border-bottom:1px solid var(--line); font-family:var(--mono); font-size:11.5px; }
+  table.zone-table td:first-child, table.zone-table th:first-child{ font-family:var(--sans); }
+  table.zone-table tr.total-row td{ font-weight:700; border-top:2px solid var(--ink); border-bottom:none; }
+  .zone-swatch{ width:9px; height:9px; display:inline-block; margin-right:6px; vertical-align:-1px; }
+
+  footer{ padding:22px 0 50px; }
+  .caveat-box{ border-left:3px solid var(--risk); background:var(--risk-soft); padding:14px 18px; font-size:12.5px; color:var(--ink); margin-bottom:12px; }
+  .caveat-box b{ display:block; font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.07em; color:var(--risk); margin-bottom:5px;}
+  .small-print{ font-size:11px; color:var(--ink-soft); font-family:var(--mono); line-height:1.7; }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="wrap">
+    <p class="eyebrow">Voxel for Fiscal Cadastre — Disertasi Nurul Qamilah</p>
+    <h1 class="title">Peta Nilai Fiskal Building — Sumur Bandung</h1>
+    <p class="subtitle">Klik building di peta untuk menghitung predicted land fiscal value (regresi tanpa ZNT) dan melihat alokasinya ke voxel via indeks AHP.</p>
+    <div class="meta-row">
+      <div><span class="live-dot" id="data-dot"></span><span id="data-status">Memuat data dari /get_building_data...</span></div>
+      <div>Model regresi &nbsp;<b>Adj. R² = 0,951, n = 399</b></div>
+      <div>Sumber geometri &nbsp;<b>Building.geojson (RBI/BIG)</b></div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <section>
+    <div class="sec-head"><span class="sec-num">01</span><h2 class="sec-title">Peta Building</h2></div>
+    <p class="sec-note">Seluruh building dari Building.geojson ditampilkan flat 2D. Klik satu building untuk menghitung nilai fiskalnya dan membuka voxel 3D.</p>
+
+    <div class="main-layout">
+      <div class="map-wrap">
+        <div id="map"></div>
+        <div class="map-loading" id="map-loading">
+          <div class="spinner"></div>
+          <div>Memuat geometri building...</div>
+        </div>
+        <div class="map-stats" id="map-stats"></div>
+        <div class="map-hint">Klik building untuk hitung nilai fiskal</div>
+        <div class="line-legend" id="line-legend">
+          <div><span class="line-swatch" style="background:#8A4B2E"></span>Jarak ke Lembang</div>
+          <div><span class="line-swatch" style="background:#9A5B1E"></span>Jarak ke Kec. Sumur Bandung</div>
+          <div><span class="line-swatch" style="background:#3D6B4F"></span>Jarak ke masjid terdekat</div>
+          <div><span class="line-swatch" style="background:#5B6FA8"></span>Jarak ke sekolah terdekat</div>
+        </div>
+      </div>
+
+      <div class="side-panel" id="side-panel">
+        <div class="empty-state">
+          <div class="big">Belum ada building dipilih</div>
+          <div class="small">Klik salah satu polygon di peta untuk menghitung predicted land fiscal value-nya secara otomatis dari atribut geometri dan lokasi.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+  </footer>
+</div>
+
+<!-- ===================== VOXEL MODAL ===================== -->
+<div class="modal-overlay" id="voxel-modal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="modal-title">Voxelisasi Building</h3>
+      <button class="modal-close" id="modal-close-btn">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="sec-note" style="margin-top:0;">Skor S, L, E, R per zona ditetapkan homogen (ilustratif). Voxel ekspansi/potensial selalu FV = 0.</p>
+      <div class="voxel-layout">
+        <div class="ctrl-panel">
+          <div class="ctrl-group">
+            <span class="ctrl-label">Resolusi voxel (r, meter)</span>
+            <input type="range" id="voxel-res" min="0.5" max="3" step="0.5" value="1.5">
+            <span style="font-family:var(--mono); font-size:11px;" id="voxel-res-readout">1.5 m</span>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">Zona Bawah (basement, ilustratif)</span>
+            <div class="score-row"><label><span class="ind" style="background:var(--good)"></span>S</label><span id="zb-s-val">0.70</span></div>
+            <input type="range" class="zscore" data-zone="bawah" data-attr="S" min="0" max="1" step="0.01" value="0.70">
+            <div class="score-row"><label><span class="ind" style="background:var(--good)"></span>L</label><span id="zb-l-val">0.65</span></div>
+            <input type="range" class="zscore" data-zone="bawah" data-attr="L" min="0" max="1" step="0.01" value="0.65">
+            <div class="score-row"><label><span class="ind" style="background:var(--warn)"></span>E</label><span id="zb-e-val">0.40</span></div>
+            <input type="range" class="zscore" data-zone="bawah" data-attr="E" min="0" max="1" step="0.01" value="0.40">
+            <div class="score-row"><label><span class="ind" style="background:var(--risk)"></span>R</label><span id="zb-r-val">0.55</span></div>
+            <input type="range" class="zscore" data-zone="bawah" data-attr="R" min="0" max="1" step="0.01" value="0.55">
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">Zona Atas (existing)</span>
+            <div class="score-row"><label><span class="ind" style="background:var(--good)"></span>S</label><span id="za-s-val">0.80</span></div>
+            <input type="range" class="zscore" data-zone="atas" data-attr="S" min="0" max="1" step="0.01" value="0.80">
+            <div class="score-row"><label><span class="ind" style="background:var(--good)"></span>L</label><span id="za-l-val">0.85</span></div>
+            <input type="range" class="zscore" data-zone="atas" data-attr="L" min="0" max="1" step="0.01" value="0.85">
+            <div class="score-row"><label><span class="ind" style="background:var(--warn)"></span>E</label><span id="za-e-val">0.75</span></div>
+            <input type="range" class="zscore" data-zone="atas" data-attr="E" min="0" max="1" step="0.01" value="0.75">
+            <div class="score-row"><label><span class="ind" style="background:var(--risk)"></span>R</label><span id="za-r-val">0.20</span></div>
+            <input type="range" class="zscore" data-zone="atas" data-attr="R" min="0" max="1" step="0.01" value="0.20">
+          </div>
+          <div class="homog-note">Voxel ekspansi (kuning) = 40% tinggi eksisting, ilustratif, FV selalu 0.</div>
+          <button class="voxel-btn" id="recompute-btn" style="margin-top:12px;">Hitung Ulang Alokasi</button>
+        </div>
+        <div class="viewer-wrap">
+          <div id="voxel-canvas"></div>
+          <div class="legend-float">
+            <div><span class="legend-dot" style="background:#3D6B4F"></span>Existing — bawah</div>
+            <div><span class="legend-dot" style="background:#5FA37D"></span>Existing — atas</div>
+            <div><span class="legend-dot" style="background:#D9C27A"></span>Potensi ekspansi (FV=0)</div>
+          </div>
+          <div class="conserv-float">
+            Σ FV_voxel = <span id="conserv-sum">Rp 0</span><br>
+            Target F̂V_j = <span id="conserv-target">Rp 0</span><br>
+            Status: <span class="ok" id="conserv-status">terkonservasi ✓</span>
+          </div>
+        </div>
+      </div>
+      <table class="zone-table" id="zone-table"></table>
+    </div>
+  </div>
+</div>
+
+<script>
+mapboxgl.accessToken = '{{ mapbox_token }}';
+
+/* ============== MODEL REGRESI (tanpa ZNT) ============== */
+const MODEL = {
+  intercept: -74233141.51702309,
+  coefficients: {
+    luas_bangunan: 23646702.567457654,
+    tinggi_bangunan: 151657043.11024636,
+    volume_bangunan: -92699.70581868183,
+    potensi_sumberdaya: -845037725.5501525,
+    kedekatan_jalan: 392607979.19408774,
+    jarak_lembang: -169086266.87223017,
+    jarak_pemerintahan: -583034364.8053793,
+    jarak_masjid: -203162072.94581014,
+    jarak_sekolah: 794169839.7364007,
+    epidemi: 1500039729.2317502,
+    banjir: -391645789.5375881,
+    kondisi_rumah: -299461504.01625735,
+    ruang_bawah_tanah: 5397698661.5275955,
+    teras: -140004379.9361054,
+    pencahayaan: -331065413.0113813,
+    green_view: -212222411.45439908
+  }
+};
+
+const AHP_W = { structural:0.217217, location:0.378378, environment:0.152152, risk_safety:0.252252 };
+
+// Titik referensi Lembang (di luar dataset Building.geojson)
+const LEMBANG_POINT = turf.point([107.6260, -6.8188]);
+
+/* atribut yang TIDAK bisa dihitung dari geometri -> netral, ditandai estimasi */
+const NEUTRAL_ATTRS = {
+  potensi_sumberdaya: 0, epidemi: 0, banjir: 0, kondisi_rumah: 0,
+  ruang_bawah_tanah: 0, teras: 0, pencahayaan: 0, green_view: 0
+};
+
+const ATTR_LABELS = {
+  luas_bangunan: 'Luas bangunan (turf.area)',
+  tinggi_bangunan: 'Tinggi bangunan (measuredHeight)',
+  volume_bangunan: 'Volume bangunan',
+  potensi_sumberdaya: 'Potensi sumberdaya bawah tanah',
+  kedekatan_jalan: 'Kedekatan jalan utama',
+  jarak_lembang: 'Jarak ke Lembang',
+  jarak_pemerintahan: 'Jarak ke Kec. Sumur Bandung',
+  jarak_masjid: 'Jarak ke masjid terdekat',
+  jarak_sekolah: 'Jarak ke sekolah terdekat',
+  epidemi: 'Tingkat dampak epidemi',
+  banjir: 'Risiko banjir',
+  kondisi_rumah: 'Kondisi rumah (1=baru)',
+  ruang_bawah_tanah: 'Ruang bawah tanah',
+  teras: 'Keberadaan teras',
+  pencahayaan: 'Pencahayaan',
+  green_view: 'Green view'
+};
+
+let allBuildings = [];     // {feature, centroid}
+let masjidPoints = [];     // turf points
+let sekolahPoints = [];
+let kecamatanPoint = null;
+let gabunganPoints = [];   // titik survei 409 sampel (DATA_GABUNGAN.geojson), tiap item: {point, properties}
+let map, currentBuilding = null, currentAttrs = null, currentPredicted = null;
+let scene, camera, renderer, controls;
+let zoneScores = { bawah:{S:0.70,L:0.65,E:0.40,R:0.55}, atas:{S:0.80,L:0.85,E:0.75,R:0.20} };
+
+function fmtRp(n){ const s=n<0?'-':''; return s+'Rp '+Math.round(Math.abs(n)).toLocaleString('id-ID'); }
+function fmtNum(n,d=2){ return Number(n).toLocaleString('id-ID',{minimumFractionDigits:d,maximumFractionDigits:d}); }
+
+function predictFiscalValue(attrs){
+  let v = MODEL.intercept;
+  for (const k in MODEL.coefficients) v += MODEL.coefficients[k] * (attrs[k]||0);
+  return v;
+}
+function ahpIndex(S,L,E,R){
+  return AHP_W.structural*S + AHP_W.location*L + AHP_W.environment*E + AHP_W.risk_safety*(1-R);
+}
+function nearestPoint(point, candidates){
+  if (candidates.length === 0) return {distance:null, point:null};
+  let min = Infinity, nearest = null;
+  for (const c of candidates){
+    const d = turf.distance(point, c, {units:'kilometers'});
+    if (d < min){ min = d; nearest = c; }
+  }
+  return {distance:min, point:nearest};
+}
+
+/* ============== LOAD DATA ============== */
+async function loadGabunganData(){
+  try {
+    const res = await fetch('/get_gabungan_data');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const geojson = await res.json();
+    const features = (geojson.features || []).filter(f => f.geometry && f.properties);
+    gabunganPoints = features.map(f => ({
+      point: turf.point(f.geometry.coordinates),
+      properties: f.properties
+    }));
+    return true;
+  } catch (e) {
+    gabunganPoints = [];
+    console.warn('Gagal memuat /get_gabungan_data, fallback ke nilai netral:', e.message);
+    return false;
+  }
+}
+
+async function loadBuildingData(){
+  const dot = document.getElementById('data-dot');
+  const status = document.getElementById('data-status');
+  try {
+    const [res, gabunganOk] = await Promise.all([fetch('/get_building_data'), loadGabunganData()]);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const geojson = await res.json();
+    const features = (geojson.features || []).filter(f => f.geometry && f.properties);
+
+    masjidPoints = [];
+    sekolahPoints = [];
+    kecamatanPoint = null;
+    allBuildings = [];
+
+    features.forEach(f => {
+      const props = f.properties;
+      let centroid;
+      try { centroid = turf.centroid(f); } catch(e){ return; }
+
+      if (props.subkelas === 'SARANAIBADAH_AR') masjidPoints.push(centroid);
+      if (props.subkelas === 'PENDIDIKAN_AR') sekolahPoints.push(centroid);
+      if (props.namobj === 'Kantor Kecamatan Sumur Bandung') kecamatanPoint = centroid;
+
+      allBuildings.push({feature: f, centroid});
+    });
+
+    dot.classList.add('ok');
+    const gabunganInfo = gabunganOk ? `, ${gabunganPoints.length} titik sampel survei untuk estimasi lingkungan/risiko` : ' (sampel survei gagal dimuat — atribut lingkungan/risiko pakai nilai netral)';
+    status.textContent = `Live: ${allBuildings.length.toLocaleString('id-ID')} building dimuat (${masjidPoints.length} masjid, ${sekolahPoints.length} sekolah terindeks${gabunganInfo})`;
+    document.getElementById('map-stats').textContent = `${allBuildings.length.toLocaleString('id-ID')} building`;
+    return geojson;
+  } catch (e) {
+    dot.classList.add('bad');
+    status.textContent = `Gagal memuat /get_building_data: ${e.message}`;
+    throw e;
+  }
+}
+
+/* ============== HITUNG ATRIBUT 1 BUILDING ============== */
+function computeBuildingAttrs(item){
+  const f = item.feature;
+  const props = f.properties;
+  const centroid = item.centroid;
+
+  let luas;
+  try { luas = turf.area(f); } catch(e){ luas = props.shape_area || 100; }
+  if (!luas || luas <= 0) luas = props.shape_area || 100;
+
+  let tinggi = Number(props.measuredHeight) || Number(props.height) || 0;
+  if (tinggi <= 0) tinggi = 6.0; // fallback default kalau data tinggi tidak ada/0
+
+  const volume = luas * tinggi;
+
+  const nearMasjid = nearestPoint(centroid, masjidPoints);
+  const nearSekolah = nearestPoint(centroid, sekolahPoints);
+  const jarakKecamatan = kecamatanPoint ? turf.distance(centroid, kecamatanPoint, {units:'kilometers'}) : null;
+  const jarakLembang = turf.distance(centroid, LEMBANG_POINT, {units:'kilometers'});
+
+  // cari titik sampel survei (DATA_GABUNGAN, 409 titik) terdekat untuk atribut lingkungan/risiko
+  let nearSample = null, nearSampleDist = null;
+  if (gabunganPoints.length > 0){
+    let min = Infinity, nearest = null;
+    for (const s of gabunganPoints){
+      const d = turf.distance(centroid, s.point, {units:'kilometers'});
+      if (d < min){ min = d; nearest = s; }
+    }
+    nearSample = nearest;
+    nearSampleDist = min;
+  }
+
+  // ambil field dari sampel terdekat kalau tersedia (tidak null), kalau tidak fallback ke netral 0
+  function fromSample(key, fallback){
+    if (nearSample && nearSample.properties[key] !== null && nearSample.properties[key] !== undefined){
+      return nearSample.properties[key];
+    }
+    return fallback;
+  }
+
+  const attrs = {
+    luas_bangunan: luas,
+    tinggi_bangunan: tinggi,
+    volume_bangunan: volume,
+    kedekatan_jalan: fromSample('kedekatan_jalan', 0),
+    jarak_lembang: jarakLembang,
+    jarak_pemerintahan: jarakKecamatan !== null ? jarakKecamatan : 2.0,
+    jarak_masjid: nearMasjid.distance !== null ? nearMasjid.distance : 2.0,
+    jarak_sekolah: nearSekolah.distance !== null ? nearSekolah.distance : 1.0,
+    potensi_sumberdaya: fromSample('potensi_sumberdaya', 0),
+    epidemi: fromSample('epidemi', 0),
+    banjir: fromSample('banjir', 0),
+    kondisi_rumah: fromSample('kondisi_rumah', 0),
+    ruang_bawah_tanah: fromSample('ruang_bawah_tanah', 0),
+    teras: fromSample('teras', 0),
+    pencahayaan: fromSample('pencahayaan', 0),
+    green_view: fromSample('green_view', 0)
+  };
+
+  // tandai estimasi: true kalau nilainya benar2 netral fallback (sampel tidak ada / field null di sampel terdekat)
+  function isFromSample(key){
+    return nearSample && nearSample.properties[key] !== null && nearSample.properties[key] !== undefined;
+  }
+  const estimatedFlags = {
+    tinggi_bangunan: !(Number(props.measuredHeight) > 0 || Number(props.height) > 0),
+    jarak_pemerintahan: jarakKecamatan === null,
+    jarak_masjid: nearMasjid.distance === null,
+    jarak_sekolah: nearSekolah.distance === null,
+    kedekatan_jalan: !isFromSample('kedekatan_jalan'),
+    potensi_sumberdaya: !isFromSample('potensi_sumberdaya'),
+    epidemi: !isFromSample('epidemi'),
+    banjir: !isFromSample('banjir'),
+    kondisi_rumah: !isFromSample('kondisi_rumah'),
+    ruang_bawah_tanah: !isFromSample('ruang_bawah_tanah'),
+    teras: !isFromSample('teras'),
+    pencahayaan: !isFromSample('pencahayaan'),
+    green_view: !isFromSample('green_view')
+  };
+
+  // titik referensi tiap garis jarak, dipakai untuk menggambar line di peta
+  const referencePoints = {
+    jarak_lembang: LEMBANG_POINT,
+    jarak_pemerintahan: kecamatanPoint,
+    jarak_masjid: nearMasjid.point,
+    jarak_sekolah: nearSekolah.point
+  };
+
+  return {attrs, estimatedFlags, referencePoints, nearSampleDist, nearSample};
+}
+
+/* ============== RENDER SIDE PANEL ============== */
+function buildingDisplayName(props){
+  return props.namobj || props.remark || props.subkelas || 'Building tanpa nama';
+}
+
+const DISTANCE_LINE_COLORS = {
+  jarak_lembang: '#8A4B2E',      // terracotta
+  jarak_pemerintahan: '#9A5B1E', // amber
+  jarak_masjid: '#3D6B4F',       // hijau
+  jarak_sekolah: '#5B6FA8'       // biru-ungu
+};
+
+function renderSidePanel(item){
+  const {attrs, estimatedFlags, referencePoints, nearSampleDist} = computeBuildingAttrs(item);
+  currentAttrs = attrs;
+  currentBuilding = item;
+  const predicted = predictFiscalValue(attrs);
+  currentPredicted = predicted;
+
+  const props = item.feature.properties;
+  const c = item.centroid.geometry.coordinates;
+
+  const lingkunganKeys = ['potensi_sumberdaya','epidemi','banjir','kondisi_rumah','ruang_bawah_tanah','teras','pencahayaan','green_view'];
+  const anyFromSample = nearSampleDist !== null && lingkunganKeys.some(k => !estimatedFlags[k]);
+  const lingkunganGroupLabel = anyFromSample
+    ? `LINGKUNGAN & RISIKO (sampel terdekat, ${fmtNum(nearSampleDist,2)} km)`
+    : 'LINGKUNGAN & RISIKO (estimasi netral — tidak ada sampel)';
+
+  const groups = [
+    ['STRUKTURAL', ['luas_bangunan','tinggi_bangunan','volume_bangunan']],
+    ['LOKASI', ['kedekatan_jalan','jarak_lembang','jarak_pemerintahan','jarak_masjid','jarak_sekolah']],
+    [lingkunganGroupLabel, lingkunganKeys]
+  ];
+
+  let rows = '';
+  groups.forEach(([gname, keys]) => {
+    rows += `<tr class="grp-row"><td colspan="2">${gname}</td></tr>`;
+    keys.forEach(k => {
+      const isEst = estimatedFlags[k];
+      const tag = isEst ? ' <span class="est-tag">(estimasi)</span>' : ' <span class="sample-tag">(sampel terdekat)</span>';
+      const unit = k.includes('jarak') ? ' km' : (k==='luas_bangunan' ? ' m²' : (k==='tinggi_bangunan' ? ' m' : (k==='volume_bangunan' ? ' m³' : '')));
+      const lineColor = DISTANCE_LINE_COLORS[k];
+      const swatch = lineColor ? `<span class="dist-swatch" style="background:${lineColor}"></span>` : '';
+      const showTag = (k==='kedekatan_jalan' || lingkunganKeys.includes(k)) ? tag : (isEst ? ' <span class="est-tag">(estimasi)</span>' : '');
+      rows += `<tr><td>${swatch}${ATTR_LABELS[k]}${showTag}</td><td>${fmtNum(attrs[k], unit?2:0)}${unit}</td></tr>`;
+    });
+  });
+
+  const panel = document.getElementById('side-panel');
+  panel.innerHTML = `
+    <div class="bld-head">
+      <span class="bid">${buildingDisplayName(props)}</span>
+      <span class="coord">${c[1].toFixed(6)}, ${c[0].toFixed(6)}<br>gml_id: ${(props.gml_id||'').slice(0,18)}...</span>
+    </div>
+    <div class="bld-sub">${props.subkelas || 'Tanpa subkelas'}</div>
+    <table class="attr-table">${rows}</table>
+    <div class="formula-block">
+      <span class="label">Persamaan regresi tanpa ZNT</span>
+      F̂V_j = β̂₀ + Σβ̂ₖXₖⱼ &nbsp;(16 prediktor, Adj.R²=0,951)
+    </div>
+    <div class="result-banner">
+      <div class="rb-label">PREDICTED_LAND_FISCAL_VALUE</div>
+      <div class="rb-value">${fmtRp(predicted)}</div>
+    </div>
+    <button class="voxel-btn" id="open-voxel-btn">Buka Voxelisasi 3D</button>
+  `;
+
+  document.getElementById('open-voxel-btn').addEventListener('click', openVoxelModal);
+
+  drawDistanceLines(c, referencePoints, attrs);
+}
+
+/* ============== GAMBAR GARIS JARAK KE FASILITAS ============== */
+function drawDistanceLines(centroidCoords, referencePoints, attrs){
+  const features = [];
+  Object.keys(referencePoints).forEach(key => {
+    const target = referencePoints[key];
+    if (!target) return; // tidak ada kandidat (misal kecamatan tidak ketemu)
+    const targetCoords = target.geometry.coordinates;
+    features.push({
+      type: 'Feature',
+      properties: {
+        kind: key,
+        color: DISTANCE_LINE_COLORS[key] || '#999999',
+        label: `${ATTR_LABELS[key]}: ${fmtNum(attrs[key],2)} km`
+      },
+      geometry: { type:'LineString', coordinates: [centroidCoords, targetCoords] }
+    });
+    // titik tujuan juga ditandai
+    features.push({
+      type: 'Feature',
+      properties: { kind: key + '_target', color: DISTANCE_LINE_COLORS[key] || '#999999' },
+      geometry: { type:'Point', coordinates: targetCoords }
+    });
+  });
+
+  const fc = { type:'FeatureCollection', features };
+  if (map.getSource('distance-lines')) {
+    map.getSource('distance-lines').setData(fc);
+  }
+}
+
+function clearDistanceLines(){
+  if (map.getSource('distance-lines')) {
+    map.getSource('distance-lines').setData({type:'FeatureCollection', features:[]});
+  }
+}
+
+/* ============== MAP INIT ============== */
+async function initMap(){
+  map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/light-v11',
+    center: [107.6155, -6.9105],
+    zoom: 15,
+    antialias: true
+  });
+
+  map.on('load', async () => {
+    try {
+      const geojson = await loadBuildingData();
+      map.addSource('buildings', { type: 'geojson', data: geojson });
+      map.addLayer({
+        id: 'buildings-fill', type: 'fill', source: 'buildings',
+        paint: {
+          'fill-color': [
+            'match', ['get', 'subkelas'],
+            'SARANAIBADAH_AR', '#3D6B4F',
+            'PENDIDIKAN_AR', '#8A4B2E',
+            'PEMERINTAHAN_AR', '#9A5B1E',
+            '#7A8B82'
+          ],
+          'fill-opacity': 0.55
+        }
+      });
+      map.addLayer({
+        id: 'buildings-line', type: 'line', source: 'buildings',
+        paint: { 'line-color': '#1E2A24', 'line-width': 0.5, 'line-opacity': 0.4 }
+      });
+      map.addLayer({
+        id: 'buildings-highlight', type: 'fill', source: 'buildings',
+        paint: { 'fill-color': '#FFD700', 'fill-opacity': 0.7 },
+        filter: ['==', ['get', 'gml_id'], '']
+      });
+
+      // Source + layer untuk garis jarak ke fasilitas (Lembang, Kecamatan, masjid, sekolah)
+      map.addSource('distance-lines', { type:'geojson', data: {type:'FeatureCollection', features:[]} });
+      map.addLayer({
+        id: 'distance-lines-layer', type: 'line', source: 'distance-lines',
+        filter: ['==', ['geometry-type'], 'LineString'],
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 2.5,
+          'line-dasharray': [2, 1.5]
+        }
+      });
+      map.addLayer({
+        id: 'distance-points-layer', type: 'circle', source: 'distance-lines',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 6,
+          'circle-color': ['get', 'color'],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#FAF7F0'
+        }
+      });
+
+      map.on('click', 'buildings-fill', (e) => {
+        if (!e.features.length) return;
+        const clicked = e.features[0];
+        const gmlId = clicked.properties.gml_id;
+        map.setFilter('buildings-highlight', ['==', ['get', 'gml_id'], gmlId]);
+
+        const item = allBuildings.find(b => b.feature.properties.gml_id === gmlId);
+        if (item) renderSidePanel(item);
+      });
+
+      map.on('mousemove', 'buildings-fill', () => { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', 'buildings-fill', () => { map.getCanvas().style.cursor = ''; });
+
+      document.getElementById('map-loading').style.display = 'none';
+    } catch (e) {
+      document.getElementById('map-loading').innerHTML = `<div style="color:#7A2E2E;">Gagal memuat data: ${e.message}</div>`;
+    }
+  });
+}
+
+/* ============== VOXEL MODAL (Three.js, geometri asli) ============== */
+function initViewer(){
+  const container = document.getElementById('voxel-canvas');
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xEFE9DA);
+  camera = new THREE.PerspectiveCamera(45, container.clientWidth/container.clientHeight, 0.1, 2000);
+  renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  container.appendChild(renderer.domElement);
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+  animate();
+  window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth/container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+}
+
+function clearScene(){
+  while(scene.children.length>0) scene.remove(scene.children[0]);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.9); dl.position.set(30,50,40); scene.add(dl);
+  const dl2 = new THREE.DirectionalLight(0xffffff, 0.3); dl2.position.set(-20,20,-30); scene.add(dl2);
+}
+function colorForZone(zone){
+  if (zone==='bawah') return 0x3D6B4F;
+  if (zone==='atas') return 0x5FA37D;
+  return 0xD9C27A;
+}
+
+function voxeliseCurrentBuilding(){
+  const f = currentBuilding.feature;
+  const r = parseFloat(document.getElementById('voxel-res').value);
+  const tinggi = currentAttrs.tinggi_bangunan;
+
+  let polygons;
+  if (f.geometry.type === 'Polygon') polygons = [f.geometry.coordinates];
+  else if (f.geometry.type === 'MultiPolygon') polygons = f.geometry.coordinates;
+  else return {voxels:[], gridInfoText:'geometri tidak didukung'};
+
+  const bbox = turf.bbox(f);
+  const [minx,miny,maxx,maxy] = bbox;
+  // konversi derajat ke meter approx pakai turf.distance pada sisi bbox untuk skala lokal
+  const widthKm = turf.distance(turf.point([minx,miny]), turf.point([maxx,miny]), {units:'kilometers'});
+  const heightKm = turf.distance(turf.point([minx,miny]), turf.point([minx,maxy]), {units:'kilometers'});
+  const widthM = Math.max(widthKm*1000, 1);
+  const heightM = Math.max(heightKm*1000, 1);
+  const dx = (maxx-minx) / Math.max(widthM/r, 1);
+  const dy = (maxy-miny) / Math.max(heightM/r, 1);
+  const nXcells = Math.max(1, Math.round(widthM/r));
+  const nYcells = Math.max(1, Math.round(heightM/r));
+
+  const splitZ = Math.max(1, Math.round((tinggi/2)/r));
+  const nZexisting = Math.max(1, Math.ceil(tinggi/r));
+  const nZexpansion = Math.max(1, Math.round(nZexisting*0.4));
+
+  const polyFeature = { type:'Feature', geometry:{type:'Polygon', coordinates: polygons[0]}, properties:{} };
+
+  const voxels = [];
+  for (let xi=0; xi<nXcells; xi++){
+    for (let yi=0; yi<nYcells; yi++){
+      const px = minx + (xi+0.5)*dx;
+      const py = miny + (yi+0.5)*dy;
+      const pt = turf.point([px,py]);
+      let inside = false;
+      try { inside = turf.booleanPointInPolygon(pt, polyFeature); } catch(e){ inside=false; }
+      if (!inside) continue;
+      for (let zi=0; zi<nZexisting; zi++){
+        const zone = zi < splitZ ? 'bawah' : 'atas';
+        voxels.push({xi,yi,zi,zone,potential:false});
+      }
+      for (let zi=0; zi<nZexpansion; zi++){
+        voxels.push({xi,yi,zi:nZexisting+zi, zone:'ekspansi', potential:true});
+      }
+    }
+  }
+
+  return {voxels, nXcells, nYcells, r, nZexisting};
+}
+
+function computeAllocation(voxels, r){
+  const Veff = Math.pow(r,3);
+  let totalWeight = 0;
+  voxels.forEach(v => {
+    if (v.potential){ v.W=0; v.I=0; return; }
+    const sc = zoneScores[v.zone];
+    v.I = ahpIndex(sc.S, sc.L, sc.E, sc.R);
+    v.W = Veff * v.I;
+    totalWeight += v.W;
+  });
+  let allocatedSum = 0;
+  voxels.forEach(v => {
+    if (v.potential){ v.FV=0; v.share=0; return; }
+    v.share = totalWeight>0 ? v.W/totalWeight : 0;
+    v.FV = currentPredicted * v.share;
+    allocatedSum += v.FV;
+  });
+  return allocatedSum;
+}
+
+function renderVoxelMesh(voxels, r, nXcells){
+  clearScene();
+  const gap = 0.94;
+  const geo = new THREE.BoxGeometry(r*gap, r*gap, r*gap);
+  const grouped = {bawah:[], atas:[], ekspansi:[]};
+  voxels.forEach(v => grouped[v.zone].push(v));
+
+  Object.keys(grouped).forEach(zone => {
+    const list = grouped[zone];
+    if (list.length===0) return;
+    const mat = new THREE.MeshStandardMaterial({color:colorForZone(zone), transparent:zone==='ekspansi', opacity:zone==='ekspansi'?0.55:1.0});
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    const dummy = new THREE.Object3D();
+    const offset = (nXcells*r)/2;
+    list.forEach((v,i) => {
+      dummy.position.set(v.xi*r - offset, v.zi*r, v.yi*r - offset);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    scene.add(mesh);
+  });
+
+  if (voxels.length === 0){ return; }
+  const maxZ = Math.max(...voxels.map(v=>v.zi)) + 1;
+  const dist = Math.max(nXcells*r, maxZ) * 1.8 + 6;
+  camera.position.set(dist*0.7, maxZ*r*0.8 + dist*0.3, dist*0.7);
+  controls.target.set(0, maxZ*r/2, 0);
+  controls.update();
+}
+
+function renderZoneTable(voxels, predicted, allocatedSum){
+  const zoneNames = {bawah:'Existing — bawah', atas:'Existing — atas', ekspansi:'Potensi ekspansi'};
+  const grouped = {};
+  voxels.forEach(v => {
+    if (!grouped[v.zone]) grouped[v.zone] = {count:0, FV:0, I:v.I};
+    grouped[v.zone].count++;
+    grouped[v.zone].FV += v.FV;
+  });
+  let html = `<tr><th>Zona</th><th>Jml Voxel</th><th>Indeks AHP</th><th>Nilai Fiskal Zona</th><th>% Total</th></tr>`;
+  ['bawah','atas','ekspansi'].forEach(z => {
+    if (!grouped[z]) return;
+    const g = grouped[z];
+    const pct = predicted>0 ? g.FV/predicted*100 : 0;
+    html += `<tr>
+      <td><span class="zone-swatch" style="background:#${colorForZone(z).toString(16).padStart(6,'0')}"></span>${zoneNames[z]}</td>
+      <td>${g.count.toLocaleString('id-ID')}</td><td>${z==='ekspansi'?'—':fmtNum(g.I,4)}</td>
+      <td>${fmtRp(g.FV)}</td><td>${fmtNum(pct,2)}%</td></tr>`;
+  });
+  html += `<tr class="total-row"><td>Total</td><td>${voxels.length.toLocaleString('id-ID')}</td><td>—</td><td>${fmtRp(allocatedSum)}</td><td>${predicted>0?fmtNum(allocatedSum/predicted*100,2):'0'}%</td></tr>`;
+  document.getElementById('zone-table').innerHTML = html;
+}
+
+function updateConservationPanel(allocatedSum, predicted){
+  document.getElementById('conserv-sum').textContent = fmtRp(allocatedSum);
+  document.getElementById('conserv-target').textContent = fmtRp(predicted);
+  const diff = Math.abs(allocatedSum-predicted);
+  const el = document.getElementById('conserv-status');
+  if (diff < 1 || predicted === 0){ el.textContent = 'terkonservasi ✓'; el.style.color = '#9FD9B5'; }
+  else { el.textContent = `selisih ${fmtRp(diff)}`; el.style.color = '#F2B5B5'; }
+}
+
+function recomputeVoxelView(){
+  const {voxels, nXcells, r} = voxeliseCurrentBuilding();
+  if (voxels.length === 0){
+    document.getElementById('zone-table').innerHTML = `<tr><td style="padding:14px; font-family:var(--sans); color:var(--ink-soft);">Resolusi voxel terlalu besar untuk building ini — geometri tidak menghasilkan voxel. Coba kecilkan resolusi.</td></tr>`;
+    clearScene();
+    updateConservationPanel(0, currentPredicted);
+    return;
+  }
+  const allocatedSum = computeAllocation(voxels, r);
+  renderVoxelMesh(voxels, r, nXcells);
+  renderZoneTable(voxels, currentPredicted, allocatedSum);
+  updateConservationPanel(allocatedSum, currentPredicted);
+}
+
+function openVoxelModal(){
+  document.getElementById('modal-title').textContent = `Voxelisasi — ${buildingDisplayName(currentBuilding.feature.properties)}`;
+  document.getElementById('voxel-modal').classList.add('show');
+  if (!scene) initViewer();
+  setTimeout(recomputeVoxelView, 50); // beri waktu container terukur
+}
+function closeVoxelModal(){ document.getElementById('voxel-modal').classList.remove('show'); }
+
+document.getElementById('modal-close-btn').addEventListener('click', closeVoxelModal);
+document.getElementById('voxel-modal').addEventListener('click', (e) => { if (e.target.id === 'voxel-modal') closeVoxelModal(); });
+document.getElementById('voxel-res').addEventListener('input', (e) => {
+  document.getElementById('voxel-res-readout').textContent = parseFloat(e.target.value).toFixed(1) + ' m';
+});
+document.querySelectorAll('.zscore').forEach(slider => {
+  slider.addEventListener('input', (e) => {
+    const zone = e.target.dataset.zone, attr = e.target.dataset.attr, val = parseFloat(e.target.value);
+    zoneScores[zone][attr] = val;
+    const prefix = zone==='bawah'?'zb':'za';
+    document.getElementById(`${prefix}-${attr.toLowerCase()}-val`).textContent = val.toFixed(2);
+  });
+});
+document.getElementById('recompute-btn').addEventListener('click', recomputeVoxelView);
+
+window.addEventListener('DOMContentLoaded', initMap);
+</script>
+</body>
+</html>
