@@ -14,7 +14,8 @@ voxel_analysis.html yang tidak ikut dalam paket ini.
 
 from flask import Flask, render_template, jsonify
 from dotenv import load_dotenv
-import geopandas as gpd
+from pyproj import Transformer
+from shapely.geometry import shape, mapping
 import numpy as np
 import os
 import json
@@ -26,14 +27,22 @@ import logging
 load_dotenv()
 
 # ------------------------------------------------------------------
-# Setup logging
+# Setup logging (fallback ke console-only kalau folder logs/ tidak bisa dibuat,
+# misal di platform PaaS dengan filesystem terbatas)
 # ------------------------------------------------------------------
-os.makedirs('logs', exist_ok=True)
-logging.basicConfig(
-    filename='logs/app.log',
-    level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+try:
+    os.makedirs('logs', exist_ok=True)
+    logging.basicConfig(
+        filename='logs/app.log',
+        level=logging.DEBUG,
+        format='%(asctime)s - %(levelname)s - %(message)s'
+    )
+except OSError:
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format='%(asctime)s - %(levelname)s - %(message)s'
+    )
+    logging.warning("Tidak bisa membuat folder logs/, fallback ke console logging")
 
 app = Flask(__name__)
 
@@ -84,25 +93,61 @@ def get_building_data():
             logging.error(f"File not found: {BUILDING_GEOJSON_PATH}")
             return jsonify({"error": "File Building.geojson tidak ditemukan"}), 404
 
-        gdf = gpd.read_file(BUILDING_GEOJSON_PATH)
+        with open(BUILDING_GEOJSON_PATH, 'r', encoding='utf-8') as f:
+            geojson = json.load(f)
 
-        if gdf.crs != "EPSG:4326":
-            logging.info(f"Converting CRS from {gdf.crs} to EPSG:4326")
-            gdf = gdf.to_crs("EPSG:4326")
+        # Building.geojson sumber aslinya CRS EPSG:32748 (UTM 48S) -- transform ke EPSG:4326 (lat/lon)
+        source_crs = geojson.get('crs', {}).get('properties', {}).get('name', '')
+        needs_transform = '32748' in source_crs or 'EPSG::32748' in source_crs
 
-        gdf['geometry'] = gdf.geometry.apply(
-            lambda geom: geom.buffer(0) if geom is not None and not geom.is_valid else geom
-        )
-        gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
+        transformer = None
+        if needs_transform:
+            transformer = Transformer.from_crs("EPSG:32748", "EPSG:4326", always_xy=True)
+            logging.info("Transforming geometry from EPSG:32748 to EPSG:4326")
 
-        if gdf.empty:
+        def transform_coords(coords):
+            """Rekursif transform koordinat (handle Polygon/MultiPolygon nested list)."""
+            if not coords:
+                return coords
+            if isinstance(coords[0], (int, float)):
+                x, y = coords[0], coords[1]
+                lon, lat = transformer.transform(x, y)
+                return [lon, lat]
+            return [transform_coords(c) for c in coords]
+
+        cleaned_features = []
+        for feat in geojson.get('features', []):
+            geom_dict = feat.get('geometry')
+            if not geom_dict:
+                continue
+            try:
+                if transformer:
+                    geom_dict = dict(geom_dict)
+                    geom_dict['coordinates'] = transform_coords(geom_dict['coordinates'])
+
+                geom = shape(geom_dict)
+                if not geom.is_valid:
+                    geom = geom.buffer(0)
+                if geom.is_empty:
+                    continue
+
+                cleaned_features.append({
+                    'type': 'Feature',
+                    'properties': feat.get('properties', {}),
+                    'geometry': mapping(geom)
+                })
+            except Exception as geom_err:
+                logging.warning(f"Skipping invalid geometry: {geom_err}")
+                continue
+
+        if not cleaned_features:
             logging.warning("No valid geometries in Building.geojson")
             return jsonify({"error": "Tidak ada data geometri yang valid di Building.geojson"}), 404
 
-        geojson_data = json.loads(gdf.to_json())
-        cleaned_data = clean_data_for_json(geojson_data)
+        result = {'type': 'FeatureCollection', 'features': cleaned_features}
+        cleaned_data = clean_data_for_json(result)
 
-        logging.info(f"Successfully loaded {len(gdf)} features from Building.geojson")
+        logging.info(f"Successfully loaded {len(cleaned_features)} features from Building.geojson")
         return jsonify(cleaned_data)
 
     except Exception as e:
@@ -189,4 +234,8 @@ def get_gabungan_data():
 
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    # PORT disediakan otomatis oleh Render lewat environment variable.
+    # Untuk lokal, default ke 5000 kalau PORT tidak diset.
+    port = int(os.environ.get('PORT', 5000))
+    debug_mode = os.environ.get('FLASK_DEBUG', 'true').lower() == 'true'
+    app.run(debug=debug_mode, host='0.0.0.0', port=port)
